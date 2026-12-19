@@ -57,6 +57,7 @@ for f in vcruntime140.dll vcruntime140_1.dll msvcp140.dll msvcp140_atomic_wait.d
 cp "$REPO/tests/assets/test000-default-table.vpx" "$P/tables/"
 cp "$REPO/docs/license.txt" "$P/licenses/VPinballX-license.txt"
 cp "$SDL3_UWP/LICENSE.txt" "$P/licenses/SDL3-LICENSE.txt"
+cp "$REPO/xbox/sdl3-uwp.md" "$P/licenses/SDL3-for-Xbox.txt"
 # the libraries inside, each with its own licence
 EXT=$REPO/external/windows-x64/Release
 for l in "bgfx/bgfx.cmake/bgfx/LICENSE:bgfx" "freeimage/freeimage/license-fi.txt:FreeImage" "libaltsound/libaltsound/LICENSE:libaltsound" \

@@ -1106,6 +1106,7 @@ void Browser::DrawFooter()
    if (!m_all.empty())
       x = DrawHint('X', "Search", x, y);
    DrawHint('B', m_search.empty() ? "Exit" : "Clear Search", x, y);
+   Text(Font::Small, "Xbox App by Skitzelles", 1920.f - MARGIN, y + 5.f, DIM, 1.f, 1.f);
 }
 
 void Browser::DrawSearch()

@@ -104,13 +104,20 @@ They are in the Device Portal under **File explorer > LocalAppData > VisualPinba
 
 ## 🛠️ The source
 
-This is the whole source of the app: Visual Pinball X with the Xbox changes. The table list is in `src/gv`, the packaging in `xbox`.
+The source of the app is here: Visual Pinball X with the Xbox changes.
+
+- The table list: `src/gv`
+- The packaging: `xbox`
+- SDL3 for Xbox, with our changes and how to build it: [xbox/sdl3-uwp.md](xbox/sdl3-uwp.md)
+- The change to bgfx: `xbox/bgfx-corewindow.patch`
+- The other libraries are fetched and built by `platforms/windows-x64/external.sh`
 
 ## 📜 Credits and licence
 
 - **[Visual Pinball X](https://github.com/vpinball/vpinball)**: © the Visual Pinball team and contributors. GPLv3+, with older parts under the original licence: see [docs/license.txt](docs/license.txt).
 - **[PinMAME](https://github.com/vpinball/pinmame)** and the people who wrote B2S, FlexDMD, PinUP, AltSound, Serum and the other plugins.
-- The VBScript engine (from Wine), bgfx, SDL, FFmpeg, FreeImage and the other libraries keep their own licences; the app carries them in its `licenses` folder.
+- **[SDL3 for Xbox](https://github.com/XboxEmulationHub/SDL3-UWP)** by XboxEmulationHub, with work by worleydl and SternXD, based on [SDL](https://github.com/libsdl-org/SDL) by Sam Lantinga and contributors.
+- The VBScript engine (from Wine), bgfx, FFmpeg, FreeImage and the other libraries keep their own licences; the app carries them in its `licenses` folder.
 - Screenshots: *Earthshaker* by VPW (VPin Workshop). The table is not part of this app.
 - Xbox app and table list: Skitzelles.
 
