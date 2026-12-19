@@ -377,15 +377,17 @@ public:
 // Plays one table and returns when the player leaves it
 static int VpxPlayTable(const string& base, const string& table, GV::TableLibrary& library, bool fromBrowser)
 {
+   SDL_SetHint("SDL_WINRT_FIT_WINDOW", "0"); // (a table draws as sharp as the TV, the list as large as the window)
    GV::PlaySession session;
+   GV::RomState rom;
    session.fromBrowser = fromBrowser;
    GV::TableEntry entry;
    entry.path = table;
    if (GV::TableLibrary::Describe(entry))
    {
       std::error_code ec;
-      const GV::RomState rom = library.CheckRom(table, entry.rom);
-      session.resetOnce = rom.needed && rom.present && !std::filesystem::exists(PathFromUTF8(rom.nvram), ec);
+      rom = library.CheckRom(table, entry.rom);
+      session.resetOnce = library.IsFirstStart(entry.rom, rom);
       if (const string picture = library.GetCapturePath(table); fromBrowser && !std::filesystem::exists(PathFromUTF8(picture), ec))
          session.capturePath = picture;
    }
@@ -399,7 +401,11 @@ static int VpxPlayTable(const string& base, const string& table, GV::TableLibrar
    s_argv[4] = s_table.c_str();
    g_argc = 5;
    g_argv = s_argv;
-   return WinMain(NULL, NULL, NULL, 0);
+   const int ret = WinMain(NULL, NULL, NULL, 0);
+   // It was reset and still has no memory file: this machine writes none, and must not be reset in every game
+   if (session.resetOnce && !GV::GetPlaySession().resetOnce && library.IsFirstStart(entry.rom, rom))
+      library.SetStarted(entry.rom);
+   return ret;
 }
 
 // The table list, a table, the list again... until the player leaves the list
@@ -430,6 +436,22 @@ static int SDLCALL VpxXboxMain(int, char**)
    _putenv("VPX_XBOX_APP=1");   // (plugins have no SDL: they read the environment)
    // Windows.Gaming.Input: the only controller API in an Xbox app (our SDL keeps it off unless asked)
    SDL_SetHint("SDL_JOYSTICK_WGI", "1");
+   // Sizes in pixels everywhere, also on a console that scales its apps to 200%
+   SDL_SetHint("SDL_WINRT_PIXEL_WINDOW", "1");
+
+   char* pref = SDL_GetPrefPath("", "VPinballX");
+   static string s_logBase;
+   const string base = pref ? pref : "";
+   s_logBase = base;
+   SDL_free(pref);
+   if (FILE* f = fopen((base + "xbox_start.txt").c_str(), "w"))
+      fclose(f);
+   // What SDL has to say (the screen's size above all) goes to xbox_start.txt
+   SDL_SetLogOutputFunction([](void*, int, SDL_LogPriority, const char* message) { VpxXboxLog(s_logBase, message); }, nullptr);
+   GV::LoadTestSettings(base);
+   if (const string size = GV::GetTestSetting("VPX_OUTPUT_SIZE"); !size.empty())
+      SDL_SetHint("SDL_WINRT_OUTPUT_SIZE", size.c_str());
+
    // The activation (and its link) arrives while SDL pumps the window's events
    SDL_InitSubSystem(SDL_INIT_VIDEO);
    SDL_AddEventWatch(
@@ -450,13 +472,8 @@ static int SDLCALL VpxXboxMain(int, char**)
    }
    string link = uri ? uri : "";
 
-   char* pref = SDL_GetPrefPath("", "VPinballX");
-   const string base = pref ? pref : "";
-   SDL_free(pref);
    const char* install = SDL_GetBasePath();
    const string installDir = install ? install : "";
-   if (FILE* f = fopen((base + "xbox_start.txt").c_str(), "w"))
-      fclose(f);
    VpxXboxLog(base, "Visual Pinball for Xbox, link: " + link);
 
    string table;
@@ -470,7 +487,6 @@ static int SDLCALL VpxXboxMain(int, char**)
    s_sink.m_base = base;
    SetUserMessageSink(&s_sink);
    int ret = 0;
-   GV::LoadTestSettings(base);
    {
       GV::TableLibrary library(base);
       if (table.empty())

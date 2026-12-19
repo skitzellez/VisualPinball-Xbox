@@ -43,6 +43,9 @@
 #undef _WIN64
 #endif
 #include <bx/platform.h>
+#if BX_PLATFORM_WINDOWS
+#include <d3d11.h>
+#endif
 #include <bx/string.h>
 #include <bgfx/bgfx.h>
 #include <bimg/bimg.h>
@@ -91,6 +94,14 @@ marker_series series;
 void RenderDevice::tBGFXCallback::fatal(const char* _filePath, uint16_t _line, bgfx::Fatal::Enum _code, const char* _str)
 {
    PLOGE << _filePath << ':' << _line << "BGFX FATAL " << _code << ": " << _str;
+#if BX_PLATFORM_WINDOWS
+   ID3D11Device* device = nullptr; // (why the console took the graphics device away, when it did)
+   if (IUnknown* const context = static_cast<IUnknown*>(bgfx::getInternalData()->context); context && SUCCEEDED(context->QueryInterface(__uuidof(ID3D11Device), reinterpret_cast<void**>(&device))))
+   {
+      PLOGE << std::format("Graphics device state: 0x{:08X}", static_cast<unsigned int>(device->GetDeviceRemovedReason()));
+      device->Release();
+   }
+#endif
    if (bgfx::Fatal::DebugCheck == _code)
       bx::debugBreak();
    else
@@ -524,7 +535,24 @@ void RenderDevice::RenderThread(RenderDevice* rd, bgfx::Init init)
    init.swapChain.flags &= ~BGFX_SWAP_CHAIN_HDR10; // Handle HDR10 color space (actually BGFX select colorspace based on the backbuffer format and discard this flag)
    init.swapChain.flags |= init.swapChain.formatColor == bgfx::TextureFormat::RGB10A2 ? BGFX_SWAP_CHAIN_HDR10 : 0;
    bgfx::renderFrame();
-   if (!bgfx::init(init))
+   bool initialized = bgfx::init(init);
+   // Xbox: the console can reset the graphics device while the window changes hands (table list -> table), a new device works
+   for (int retry = 1; !initialized && retry <= 10 && SDL_GetHintBoolean("VPX_XBOX_APP", false); retry++)
+   {
+      PLOGW << "Graphics start failed, trying again (" << retry << ')';
+      std::this_thread::sleep_for(std::chrono::milliseconds(200));
+      if (retry == 3 && init.swapChain.nwh && init.swapChain.height > 1080)
+      {
+         // The console keeps refusing this size: play in the size of the app's window, stretched to the TV
+         PLOGW << "Using 1920x1080 instead of " << init.swapChain.width << 'x' << init.swapChain.height;
+         init.swapChain.width = 1920;
+         init.swapChain.height = 1080;
+         rd->m_outputWnd[0]->OverridePixelSize(1920, 1080);
+      }
+      bgfx::renderFrame();
+      initialized = bgfx::init(init);
+   }
+   if (!initialized)
    {
       PLOGE << "BGFX initialization failed";
       exit(-1);
@@ -1495,6 +1523,8 @@ RenderDevice::RenderDevice(
 
    init.callback = &m_bgfxCallback;
    init.fallback = true;
+   if (SDL_GetHintBoolean("VPX_XBOX_APP", false))
+      init.fallback = false; // (Direct3D 12 refuses our shaders there: start Direct3D 11 again instead)
    // Live editor sessions generate a lot of UI geometry each frame: raise the transient buffer arenas
    // used for the LiveUI uploads (player sessions keep the BGFX defaults)
    if ((g_pplayer->m_playMode == Player::PlayMode::LiveEdit) || (g_pplayer->m_playMode == Player::PlayMode::FullEdit))

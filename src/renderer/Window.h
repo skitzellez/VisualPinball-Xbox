@@ -79,6 +79,7 @@ public:
    void GetPixelPos(int& x, int& y) const;
    int GetPixelWidth() const { return m_pixelWidth; }
    int GetPixelHeight() const { return m_pixelHeight; }
+   void OverridePixelSize(int width, int height) { m_pixelWidth = width; m_pixelHeight = height; } // (Xbox, before the back buffer exists: the console stretches the picture)
    float GetPixelDensity() const { return m_pixelDensity; } // Logical size to pixels (e.g. a 1920x1080 logical size with 2.0 pixel density would have 3840x2160 pixels)
    int LogicalToPixel(int v) const { return static_cast<int>(roundf(static_cast<float>(v) * m_pixelDensity)); }
    int PixelToLogical(int v) const { return static_cast<int>(roundf(static_cast<float>(v) / m_pixelDensity)); }

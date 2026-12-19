@@ -214,6 +214,7 @@ private:
    std::string m_result;
    bool m_done = false;
    bool m_visible = true;
+   bool m_deviceLost = false;
 
    Key m_held = Key::None;
    uint64_t m_heldSince = 0, m_nextRepeat = 0;
@@ -234,6 +235,9 @@ private:
 
 bool Browser::Open()
 {
+   // As large as the window the console gives, also on a sharper TV mode: with another size the list was cut off, and the
+   // console reset the graphics when the window went from the list to a table or back
+   SDL_SetHint("SDL_WINRT_FIT_WINDOW", "1");
    if (!SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD))
       return false;
    m_sdl = true;
@@ -328,6 +332,8 @@ void Browser::Close()
          device->GetImmediateContext(&context);
       HMODULE d3d11 = nullptr; // (SDL unloads Direct3D with its renderer: keep it until the context is released)
       GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN, L"d3d11.dll", &d3d11);
+      if (device) // (a reset by the console shows here first)
+         SDL_Log("Table list closes, graphics device state 0x%08X", static_cast<unsigned int>(device->GetDeviceRemovedReason()));
       SDL_DestroyRenderer(m_renderer);
       m_renderer = nullptr;
       if (context)
@@ -570,8 +576,15 @@ void Browser::HandleEvent(const SDL_Event& e)
    switch (e.type)
    {
    case SDL_EVENT_QUIT: m_done = true; break;
+   case SDL_EVENT_RENDER_DEVICE_RESET:
+   case SDL_EVENT_RENDER_DEVICE_LOST: m_deviceLost = true; break;
    case SDL_EVENT_WINDOW_MINIMIZED:
-   case SDL_EVENT_WILL_ENTER_BACKGROUND: m_visible = false; break;
+   case SDL_EVENT_WILL_ENTER_BACKGROUND:
+      m_visible = false;
+      m_held = Key::None; // (the release of a button is not seen from there)
+      m_stick = Key::None;
+      m_leftTrigger = m_rightTrigger = false;
+      break;
    case SDL_EVENT_WINDOW_RESTORED:
    case SDL_EVENT_DID_ENTER_FOREGROUND: m_visible = true; break;
    case SDL_EVENT_GAMEPAD_REMOVED:
@@ -584,6 +597,8 @@ void Browser::HandleEvent(const SDL_Event& e)
             return true;
          });
       m_held = Key::None;
+      m_stick = Key::None;
+      m_leftTrigger = m_rightTrigger = false;
       break;
    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
       if (s_padReport.find("pressed") == std::string::npos)
@@ -653,6 +668,11 @@ void Browser::HandleEvent(const SDL_Event& e)
             if (m_search.size() < SEARCH_MAX)
                m_search += static_cast<char>(toupper(static_cast<int>(k)));
             SearchChanged();
+            break;
+         }
+         if (k == SDLK_RETURN)
+         {
+            Press(Key::B); // done
             break;
          }
       }
@@ -1011,7 +1031,9 @@ void Browser::DrawPanel()
    };
    row("Author", t.author, SOFT);
    row("Version", t.version, SOFT);
-   if (t.described)
+   if (t.unreadable)
+      row("File", "Cannot Be Read", WARN);
+   else if (t.described)
    {
       if (m_romKnownFor != t.path + t.rom)
       {
@@ -1247,6 +1269,17 @@ void Browser::Step()
       SDL_Delay(50);
       return;
    }
+   if (std::exchange(m_deviceLost, false))
+   {
+      // The console took the graphics away: every picture is gone, so the list opens anew where it was
+      SDL_Log("Table list: graphics device lost, opening again");
+      Close();
+      if (!Open())
+      {
+         m_done = true;
+         return;
+      }
+   }
    RepeatKeys();
    if (m_screen != Screen::MissingRom)
       RefreshList();
@@ -1293,6 +1326,9 @@ std::string RunTableBrowser(TableLibrary& library, const std::string& installDir
    {
       // No list without a window: the first table found plays, as before there was a list
       PLOGE << "Table browser: " << SDL_GetError();
+      static bool played = false;
+      if (std::exchange(played, true))
+         return std::string(); // (once, or leaving the table would start it again without end)
       for (const TableEntry& t : library.GetTables())
          if (t.size != 0)
             return t.path;

@@ -37,3 +37,21 @@
  		{
  			scd.Scaling   = _scd.scaling;
  			scd.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+--- a/src/renderer_d3d11.cpp
++++ b/src/renderer_d3d11.cpp
+@@ -1230,6 +1230,15 @@
+ 							}
+ 						}
+ 
++						// Game Vault (Xbox): the console may take the device away just as the window gets its new
++						// swap chain. Fail here, where the caller can start again with a new device.
++						hr = m_device->GetDeviceRemovedReason();
++						if (FAILED(hr) )
++						{
++							BX_TRACE("Init error: Device lost while creating the swap chain, hr 0x%08x", hr);
++							goto error;
++						}
++
+ 						m_mainSwapChain       = _init.swapChain;
+ 						m_reset = _init.reset & (~BGFX_RESET_INTERNAL_FORCE);
+ 

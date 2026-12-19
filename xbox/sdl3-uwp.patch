@@ -158,6 +158,44 @@ index 5b8817c35..f5ec8544a 100644
      }
  }
  
+diff --git a/src/render/direct3d11/SDL_render_d3d11.c b/src/render/direct3d11/SDL_render_d3d11.c
+index 9f32cd18b..2dbfecf2f 100644
+--- a/src/render/direct3d11/SDL_render_d3d11.c
++++ b/src/render/direct3d11/SDL_render_d3d11.c
+@@ -931,6 +931,11 @@ static HRESULT D3D11_CreateSwapChain(SDL_Renderer *renderer, int w, int h)
+ #else
+     if (usingXAML) {
+         swapChainDesc.Scaling = DXGI_SCALING_STRETCH;
++#ifdef SDL_PLATFORM_WINRT
++    } else if (true) {
++        // Local change (Game Vault, not for upstream): the buffer always fills the TV, whatever its mode
++        swapChainDesc.Scaling = DXGI_SCALING_STRETCH;
++#endif
+     } else {
+         if (WIN_IsWindows8OrGreater()) {
+             swapChainDesc.Scaling = DXGI_SCALING_NONE;
+@@ -1096,11 +1101,8 @@ static HRESULT D3D11_CreateWindowSizeDependentResources(SDL_Renderer *renderer)
+     /* The width and height of the swap chain must be based on the display's
+      * non-rotated size.
+      */
+-#ifdef SDL_PLATFORM_WINRT
+-    SDL_GetWindowSize(renderer->window, &w, &h);
+-#else
++    // Local change (Game Vault, not for upstream): pixels on WinRT too, the size the renderer draws at
+     SDL_GetWindowSizeInPixels(renderer->window, &w, &h);
+-#endif
+     data->rotation = D3D11_GetCurrentRotation();
+     // SDL_Log("%s: windowSize={%d,%d}, orientation=%d", SDL_FUNCTION, w, h, (int)data->rotation);
+     if (D3D11_IsDisplayRotated90Degrees(data->rotation)) {
+@@ -3008,7 +3010,7 @@ static bool D3D11_RenderPresent(SDL_Renderer *renderer)
+          *
+          * TODO, WinRT: consider throwing an exception if D3D11_RenderPresent fails, especially if there is a way to salvage debug info from users' machines
+          */
+-        if (result == DXGI_ERROR_DEVICE_REMOVED) {
++        if (result == DXGI_ERROR_DEVICE_REMOVED || result == DXGI_ERROR_DEVICE_RESET) { // (Xbox answers with the second)
+             if (D3D11_HandleDeviceLost(renderer)) {
+                 SDL_SetError("Present failed, device lost");
+             } else {
 diff --git a/src/render/direct3d12/SDL_render_d3d12.c b/src/render/direct3d12/SDL_render_d3d12.c
 index 0047b3aa6..0a82d4973 100644
 --- a/src/render/direct3d12/SDL_render_d3d12.c
@@ -206,7 +244,7 @@ index 9b86020ce..b34d021b8 100644
      default:
          return;
 diff --git a/src/video/winrt/SDL_winrtvideo.cpp b/src/video/winrt/SDL_winrtvideo.cpp
-index 5e832c9cb..4c5af46ba 100644
+index 5e832c9cb..6db97a020 100644
 --- a/src/video/winrt/SDL_winrtvideo.cpp
 +++ b/src/video/winrt/SDL_winrtvideo.cpp
 @@ -118,7 +118,7 @@ static void WINRT_GetGamingDeviceMaxResolution(Uint32 *max_w, Uint32 *max_h)
@@ -312,3 +350,101 @@ index 5e832c9cb..4c5af46ba 100644
  #if defined(SDL_WINRT_HAVE_HDMI_DISPLAY_INFORMATION)
      try {
          Windows::Graphics::Display::Core::HdmiDisplayInformation ^ hdi =
+@@ -237,6 +308,14 @@ static void WINRT_ResolveOutputSize(void)
+         return;
+     }
+ 
++    // Local addition, for tests: the hint SDL_WINRT_OUTPUT_SIZE ("3840x2160") stands in for what the console answers
++    int test_w = 0, test_h = 0;
++    const char *test = SDL_GetHint("SDL_WINRT_OUTPUT_SIZE");
++    if (test && SDL_sscanf(test, "%dx%d", &test_w, &test_h) == 2 && test_w > 0 && test_h > 0) {
++        out_w = test_w;
++        out_h = test_h;
++    }
++
+     WINRT_CachedOutputWidth = out_w;
+     WINRT_CachedOutputHeight = out_h;
+     WINRT_CachedUsingDisplayResolution = using_display;
+@@ -244,8 +323,42 @@ static void WINRT_ResolveOutputSize(void)
+     WINRT_LogOutputResolutionOnce();
+ }
+ 
++// Local addition: with the hint SDL_WINRT_PIXEL_WINDOW the window's size is in pixels, also when the console scales
++// apps (200% is usual): for apps that lay out their picture themselves
++static bool WINRT_WindowSizeIsPixels(void)
++{
++    return SDL_GetHintBoolean("SDL_WINRT_PIXEL_WINDOW", false);
++}
++
++// Local addition: with the hint SDL_WINRT_FIT_WINDOW the picture is exactly as large as the window the console gives
++static void WINRT_FitOutputToWindow(void)
++{
++    static int full_w = 0, full_h = 0; // (what the console's display mode asks for, back again without the hint)
++    if (!WINRT_CachedOutputValid) {
++        return;
++    }
++    if (full_w == 0) {
++        full_w = WINRT_CachedOutputWidth;
++        full_h = WINRT_CachedOutputHeight;
++    }
++    WINRT_CachedOutputWidth = full_w;
++    WINRT_CachedOutputHeight = full_h;
++    CoreWindow ^ win = CoreWindow::GetForCurrentThread();
++    if (SDL_GetHintBoolean("SDL_WINRT_FIT_WINDOW", false) && win != nullptr) {
++        const int w = (int)SDL_lroundf(WINRT_DIPS_TO_PHYSICAL_PIXELS(win->Bounds.Width));
++        const int h = (int)SDL_lroundf(WINRT_DIPS_TO_PHYSICAL_PIXELS(win->Bounds.Height));
++        if (w > 0 && h > 0) {
++            WINRT_CachedOutputWidth = w;
++            WINRT_CachedOutputHeight = h;
++        }
++    }
++}
++
+ static void WINRT_ApplyOutputSizeToPrimaryDisplay(SDL_VideoDevice *_this)
+ {
++    if (SDL_GetWinRTDeviceFamily() == SDL_WINRT_DEVICEFAMILY_XBOX) {
++        WINRT_FitOutputToWindow();
++    }
+     if (SDL_GetWinRTDeviceFamily() != SDL_WINRT_DEVICEFAMILY_XBOX) {
+         return;
+     }
+@@ -257,6 +370,9 @@ static void WINRT_ApplyOutputSizeToPrimaryDisplay(SDL_VideoDevice *_this)
+     const int oh = WINRT_CachedOutputHeight;
+     display->desktop_mode.w = ow;
+     display->desktop_mode.h = oh;
++    if (WINRT_WindowSizeIsPixels()) {
++        display->desktop_mode.pixel_density = 1.0f;
++    }
+     for (int i = 0; i < display->num_fullscreen_modes; ++i) {
+         SDL_DisplayMode *m = &display->fullscreen_modes[i];
+         m->w = SDL_min(m->w, ow);
+@@ -280,6 +396,11 @@ extern "C" void WINRT_TVOutputOverrideApplyToWindow(SDL_Window *window)
+     }
+     window->last_pixel_w = WINRT_CachedOutputWidth;
+     window->last_pixel_h = WINRT_CachedOutputHeight;
++    if (WINRT_WindowSizeIsPixels()) {
++        window->w = WINRT_CachedOutputWidth;
++        window->h = WINRT_CachedOutputHeight;
++        return;
++    }
+     window->w = (int)SDL_lroundf(WINRT_PHYSICAL_PIXELS_TO_DIPS((float)WINRT_CachedOutputWidth));
+     window->h = (int)SDL_lroundf(WINRT_PHYSICAL_PIXELS_TO_DIPS((float)WINRT_CachedOutputHeight));
+ }
+@@ -863,6 +984,7 @@ HWND uwp_window_handle()
+ 
+ bool WINRT_CreateWindow(SDL_VideoDevice *_this, SDL_Window *window, SDL_PropertiesID create_props)
+ {
++    WINRT_ApplyOutputSizeToPrimaryDisplay(_this); // (the hint SDL_WINRT_FIT_WINDOW may have changed)
+     // Make sure that only one window gets created, at least until multimonitor
+     // support is added.
+     if (WINRT_GlobalSDLWindow != NULL) {
+@@ -1017,6 +1139,9 @@ bool WINRT_CreateWindow(SDL_VideoDevice *_this, SDL_Window *window, SDL_Properti
+ #endif
+ 
+         WINRT_TVOutputOverrideApplyToWindow(window);
++        SDL_Log("WinRT: window %dx%d, %dx%d pixels, the console gives it %.0fx%.0f at %.0f dpi", window->w, window->h,
++                WINRT_CachedOutputWidth, WINRT_CachedOutputHeight, data->coreWindow->Bounds.Width,
++                data->coreWindow->Bounds.Height, (float)WINRT_DISPLAY_PROPERTY(LogicalDpi));
+ 
+         WINRT_UpdateWindowFlags(
+             window,

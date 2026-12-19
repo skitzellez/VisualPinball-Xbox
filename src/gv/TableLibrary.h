@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -24,6 +25,7 @@ struct TableEntry
    std::string version;
    std::string rom;          // the PinMAME ROM the script names, empty when the table needs none
    bool described = false;   // title, author... were read from the file
+   bool unreadable = false;  // the file could not be read this time (tried again at the next start)
    bool favorite = false;
    int64_t lastPlayed = 0;   // unix time, 0: never
    std::string cover;        // picture beside the table, or the one taken while playing
@@ -53,6 +55,10 @@ public:
    void SetFavorite(const std::string& path, bool favorite);
    void SetPlayed(const std::string& path);
 
+   // A machine without a memory file gets one reset, at its first start. Some never write that file: they are remembered
+   bool IsFirstStart(const std::string& rom, const RomState& state);
+   void SetStarted(const std::string& rom);
+
    // Looks for the ROM; one that lies beside the table is copied to where PinMAME looks
    // For the log: how many folders and tables each drive gave
    std::string GetScanReport() { std::lock_guard lock(m_mutex); return m_scanReport; }
@@ -72,6 +78,8 @@ private:
 
    const std::string m_base;
    std::mutex m_mutex;
+   std::mutex m_saveMutex; // the search and the player's button presses both save
+   std::set<std::string> m_machines; // started before
    std::vector<TableEntry> m_tables;
    std::vector<std::string> m_found;
    std::thread m_thread;

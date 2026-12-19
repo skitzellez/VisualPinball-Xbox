@@ -247,6 +247,24 @@ void TableLibrary::SetPlayed(const std::string& path)
    Save();
 }
 
+bool TableLibrary::IsFirstStart(const std::string& rom, const RomState& state)
+{
+   if (!state.needed || !state.present || IsFile(Wide(state.nvram)))
+      return false;
+   std::lock_guard lock(m_mutex);
+   return !m_machines.contains(rom);
+}
+
+void TableLibrary::SetStarted(const std::string& rom)
+{
+   {
+      std::lock_guard lock(m_mutex);
+      if (!m_machines.insert(rom).second)
+         return;
+   }
+   Save();
+}
+
 std::string TableLibrary::GetCapturePath(const std::string& tablePath) const
 {
    uint64_t hash = 14695981039346656037ull;
@@ -273,6 +291,7 @@ bool TableLibrary::Describe(TableEntry& entry)
 {
    entry.title = TitleFromFile(entry.path);
    entry.described = true;
+   entry.unreadable = false;
    if (!HasExtension(Wide(entry.path), L".vpx"))
       return true;
    try
@@ -280,7 +299,10 @@ bool TableLibrary::Describe(TableEntry& entry)
       POLE::Storage storage(POLE::PathToFilename(PathFromUTF8(entry.path)).c_str());
       storage.open();
       if (storage.result() != POLE::Storage::Ok)
+      {
+         entry.unreadable = true;
          return false;
+      }
       entry.author = InfoText(storage, "TableInfo/AuthorName");
       entry.version = InfoText(storage, "TableInfo/TableVersion");
       entry.rom = RomFromScript(ReadScript(entry.path, storage));
@@ -288,6 +310,7 @@ bool TableLibrary::Describe(TableEntry& entry)
    }
    catch (const std::exception&)
    {
+      entry.unreadable = true;
       return false;
    }
 }
@@ -500,6 +523,7 @@ void TableLibrary::Load()
          }
          m_tables.push_back(t);
       }
+      m_machines = doc.value("machines", std::set<std::string>());
    }
    catch (const nlohmann::json::exception&)
    {
@@ -509,12 +533,15 @@ void TableLibrary::Load()
 
 void TableLibrary::Save()
 {
+   std::lock_guard saving(m_saveMutex);
    nlohmann::json list = nlohmann::json::array();
+   nlohmann::json machines;
    {
       std::lock_guard lock(m_mutex);
       for (const TableEntry& t : m_tables)
-         list.push_back({ { "path", t.path }, { "time", t.time }, { "title", t.title }, { "author", t.author }, { "version", t.version }, { "rom", t.rom }, { "described", t.described },
-            { "favorite", t.favorite }, { "played", t.lastPlayed } });
+         list.push_back({ { "path", t.path }, { "time", t.time }, { "title", t.title }, { "author", t.author }, { "version", t.version }, { "rom", t.rom },
+            { "described", t.described && !t.unreadable }, { "favorite", t.favorite }, { "played", t.lastPlayed } });
+      machines = m_machines;
    }
    const std::filesystem::path file = PathFromUTF8(m_base + "library.json");
    const std::filesystem::path temp = PathFromUTF8(m_base + "library.json.new");
@@ -522,7 +549,7 @@ void TableLibrary::Save()
       std::ofstream f(temp);
       if (!f)
          return;
-      f << nlohmann::json({ { "tables", list } }).dump(1, ' ', false, nlohmann::json::error_handler_t::replace);
+      f << nlohmann::json({ { "tables", list }, { "machines", machines } }).dump(1, ' ', false, nlohmann::json::error_handler_t::replace);
       if (!f.good())
          return;
    }
